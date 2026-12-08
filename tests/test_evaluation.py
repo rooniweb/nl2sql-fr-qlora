@@ -1,0 +1,89 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from nl2sql import jeu, schema
+from nl2sql.evaluation import comparer, evaluer, exact_match
+
+RACINE = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory) -> Path:
+    return schema.creer_base(tmp_path_factory.mktemp("db") / "t.db")
+
+
+@pytest.fixture(scope="module")
+def test_set():
+    return jeu.generer()[1]
+
+
+def test_metriques_reference(base, test_set):
+    r = evaluer(base, test_set, {e["id"]: e["sql"] for e in test_set})
+    assert (r["exactitude"], r["exact_match"], r["sql_valide"], r["erreurs_sql"]) == (100.0, 100.0, 100.0, 0)
+    assert r["categories"] == {"juste": len(test_set)}
+
+
+def test_exact_match_plus_strict_que_l_execution(base, test_set):
+    ex = next(e for e in test_set if e["gabarit"] == "clients_region")
+    region = ex["sql"].split("'")[1]
+    r = evaluer(base, [ex], {ex["id"]: f"select count(id) from clients c where c.region = '{region}'"})
+    assert r["exactitude"] == 100.0 and r["exact_match"] == 0.0 and r["sql_valide"] == 100.0
+
+
+def test_exact_match_tolere_casse_et_espaces():
+    assert exact_match("select  COUNT(*) from clients", "SELECT COUNT(*) FROM clients;")
+    assert not exact_match("", "SELECT 1")
+
+
+def test_categories_d_erreurs(base, test_set):
+    ex = test_set[:5]
+    preds = {
+        ex[0]["id"]: "",                                  # vide
+        ex[1]["id"]: "DROP TABLE clients",                # refusée
+        ex[2]["id"]: "SELECT colonne_absente FROM clients",  # syntaxe / schéma
+        ex[3]["id"]: "SELECT 1",                          # valide mais faux
+        ex[4]["id"]: ex[4]["sql"],                        # juste
+    }
+    r = evaluer(base, ex, preds)
+    assert r["categories"] == {"juste": 1, "refusee": 1, "resultat_different": 1, "syntaxe": 1, "vide": 1}
+    assert r["justes"] == 1 and r["erreurs_sql"] == 3
+    assert r["sql_valide"] == 40.0                        # 2 requêtes valides sur 5
+
+
+def test_prediction_absente_comptee_comme_vide(base, test_set):
+    r = evaluer(base, test_set[:2], {})
+    assert r["categories"] == {"vide": 2} and r["sql_valide"] == 0.0
+
+
+def test_reference_invalide_signalee(base):
+    with pytest.raises(ValueError, match="référence invalide"):
+        evaluer(base, [{"id": "x", "gabarit": "g", "sql": "DELETE FROM clients"}], {})
+
+
+def test_tableau_de_comparaison():
+    a = {"n": 2, "exactitude": 50.0, "exact_match": 0.0, "sql_valide": 100.0, "erreurs_sql": 0, "par_gabarit": {"g1": 50.0}}
+    b = {"n": 2, "exactitude": 100.0, "exact_match": 50.0, "sql_valide": 100.0, "erreurs_sql": 0, "par_gabarit": {"g1": 100.0}}
+    t = comparer({"base": a, "qlora": b})
+    assert "| Exactitude d'exécution (%) | 50.0 | 100.0 |" in t
+    assert "| g1 | 50.0 | 100.0 |" in t
+
+
+def test_cli_evaluer_et_comparer(tmp_path):
+    """Chaîne CPU complète : base + jeu → prédictions → rapport → comparaison."""
+    subprocess.run([sys.executable, str(RACINE / "scripts" / "preparer_donnees.py")], check=True, capture_output=True)
+    test = jeu.lire_jsonl(RACINE / "data" / "test.jsonl")
+    preds = tmp_path / "preds.jsonl"
+    jeu.ecrire_jsonl([{"id": e["id"], "sql": e["sql"] if i % 2 else "SELECT 1"} for i, e in enumerate(test)], preds)
+    rapport = tmp_path / "rapport.json"
+    sortie = subprocess.run([sys.executable, str(RACINE / "scripts" / "evaluer.py"), str(preds), "--sortie", str(rapport)],
+                            check=True, capture_output=True, text=True).stdout
+    assert "Exactitude d'exécution" in sortie and "Exact match" in sortie
+    r = json.loads(rapport.read_text(encoding="utf-8"))
+    assert r["justes"] == len(test) // 2
+    tableau = subprocess.run([sys.executable, str(RACINE / "scripts" / "comparer.py"), f"a={rapport}", f"b={rapport}"],
+                             check=True, capture_output=True, text=True).stdout
+    assert tableau.startswith("| Métrique | a | b |")

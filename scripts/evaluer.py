@@ -1,4 +1,9 @@
-"""Évalue un fichier de prédictions JSONL ({"id": ..., "sql": ...}) sur le jeu de test."""
+"""Évalue un fichier de prédictions JSONL ({"id": ..., "sql": ...}) sur le jeu de test. Exécutable sur CPU.
+
+Exemples :
+    python scripts/evaluer.py resultats/predictions_qlora.jsonl --sortie resultats/rapport_qlora.json
+    python scripts/evaluer.py --reference          # auto-contrôle du harnais : les requêtes de référence
+"""
 import argparse
 import json
 import sys
@@ -12,14 +17,30 @@ RACINE = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
-    p = argparse.ArgumentParser()
-    p.add_argument("predictions")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("predictions", nargs="?", help="fichier JSONL de prédictions")
+    p.add_argument("--reference", action="store_true", help="évalue les requêtes de référence (auto-contrôle)")
+    p.add_argument("--base", default=str(RACINE / "data" / "telecom_fictif.db"))
+    p.add_argument("--test", default=str(RACINE / "data" / "test.jsonl"))
+    p.add_argument("--delai", type=float, default=5.0, help="délai maximal par requête, en secondes")
     p.add_argument("--sortie", default=None, help="fichier JSON du rapport")
     a = p.parse_args()
-    preds = {l["id"]: l["sql"] for l in jeu.lire_jsonl(a.predictions)}
-    r = evaluer(RACINE / "data" / "telecom_fictif.db", jeu.lire_jsonl(RACINE / "data" / "test.jsonl"), preds)
-    print(f"Exactitude d'exécution : {r['exactitude']} % ({r['justes']}/{r['n']}) · erreurs SQL : {r['erreurs_sql']}")
+    if not Path(a.base).exists():
+        raise SystemExit(f"Base absente : {a.base}. Lancer d'abord : python scripts/preparer_donnees.py")
+    test = jeu.lire_jsonl(a.test)
+    if a.reference:
+        preds = {e["id"]: e["sql"] for e in test}
+    elif a.predictions:
+        preds = {l["id"]: l.get("sql", "") for l in jeu.lire_jsonl(a.predictions)}
+    else:
+        p.error("indiquer un fichier de prédictions ou --reference")
+    r = evaluer(Path(a.base), test, preds, delai_s=a.delai)
+    print(f"Exactitude d'exécution : {r['exactitude']} % ({r['justes']}/{r['n']})")
+    print(f"Exact match            : {r['exact_match']} %")
+    print(f"SQL valide             : {r['sql_valide']} %")
+    print(f"Catégories             : {r['categories']}")
     if a.sortie:
+        Path(a.sortie).parent.mkdir(parents=True, exist_ok=True)
         Path(a.sortie).write_text(json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
