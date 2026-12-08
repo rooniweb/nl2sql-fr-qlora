@@ -1,0 +1,134 @@
+# PRD — NL2SQL-FR : génération de SQL à partir de questions en français par fine-tuning QLoRA
+
+| | |
+|---|---|
+| Statut du document | Version 1 — décembre 2026 |
+| Responsable | Arona Ben Cherif DIATTA |
+| Documents liés | [TRD](TRD.md) · [README](../README.md) |
+
+> Convention : **Livré** = présent dans le dépôt et couvert par des tests ; **Prévu** = pas encore réalisé.
+> Aucune valeur de métrique n'est indiquée tant qu'elle n'a pas été mesurée en exécutant le code du dépôt ; elle est notée « à mesurer ».
+
+## 1. Problème
+
+Dans une entreprise, une grande partie des questions métier (« combien de factures impayées par offre ? ») finit en requête SQL écrite par une équipe data. Deux approches existent pour automatiser cette traduction :
+
+- **interroger un grand modèle généraliste par API** : bonnes performances, mais coût à chaque requête, latence réseau et envoi du schéma (voire des données) à un fournisseur externe ;
+- **adapter un petit modèle open source** au domaine : exécutable en local, à coût fixe, mais il faut démontrer qu'il généralise et qu'il est sûr à exécuter.
+
+Les modèles généralistes se trompent aussi sur les **pièges métier** propres à un modèle de données (ici : une facture appartient à un *compte*, pas directement à un *client*). Le projet cherche à mesurer, de façon reproductible, ce qu'un fine-tuning QLoRA apporte par rapport au même modèle non adapté, sur des questions en français formulées autrement qu'à l'entraînement, et à encadrer l'exécution des requêtes générées.
+
+## 2. Utilisateurs et cas d'usage
+
+| Utilisateur | Besoin | Cas d'usage |
+|---|---|---|
+| Ingénieur IA / LLM | Reproduire et étendre l'expérience | Régénérer les données, relancer l'entraînement, comparer des variantes |
+| Évaluateur technique | Juger la rigueur de la démarche | Lire les métriques, rejouer l'évaluation sur CPU, inspecter les erreurs |
+| Développeur d'application | Intégrer la traduction NL → SQL | Appeler le modèle derrière des garde-fous (lecture seule) |
+| Utilisateur métier (cible finale, hors démonstration) | Obtenir un chiffre sans écrire de SQL | Poser une question en français, recevoir le résultat et la requête |
+
+## 3. Objectifs
+
+1. **Mesurer** l'apport du fine-tuning QLoRA par rapport au modèle de base, sur le même jeu de test, avec plusieurs métriques complémentaires.
+2. **Garantir la généralisation évaluée** : le test ne contient que des formulations jamais vues à l'entraînement.
+3. **Sécuriser l'exécution** : aucune requête générée ne doit pouvoir modifier la base ou sortir du périmètre lecture.
+4. **Rendre tout reproductible** : données déterministes, évaluation rejouable sur CPU, entraînement documenté.
+5. **Documenter le modèle** (model card) avec ses limites, une fois l'entraînement mesuré.
+
+### Non-objectifs
+
+- Battre l'état de l'art sur des benchmarks publics (Spider, BIRD).
+- Couvrir plusieurs dialectes SQL ou plusieurs bases réelles.
+- Fournir une interface utilisateur finale ou un service en production.
+
+## 4. Périmètre
+
+### Dans le périmètre
+
+- Base SQLite **fictive** d'un SI commercial générique (clients, comptes, factures, paiements, boutiques), générée de façon déterministe.
+- Jeu de données question (français) → SQL généré à partir de gabarits, avec séparation train / test par formulation.
+- Fine-tuning QLoRA d'un petit modèle de code open source (notebook GPU).
+- Harnais d'évaluation exécutable sur CPU.
+- Garde-fous d'exécution SQL.
+- Petite API d'inférence (prévue).
+
+### Hors périmètre
+
+- Données réelles ou schémas d'entreprise existants : toutes les données sont simulées.
+- Écriture en base (INSERT, UPDATE, DELETE, DDL) : refusée par conception.
+- Gestion des droits par utilisateur, authentification, multi-tenant.
+- Dialogue multi-tours (questions de suivi, clarification).
+
+## 5. Exigences (MoSCoW)
+
+| ID | Exigence | Priorité | Statut |
+|---|---|---|---|
+| E1 | Base SQLite fictive déterministe (même graine = mêmes données) | Must | Livré |
+| E2 | Jeu train / test généré par gabarits ; formulations de test absentes du train | Must | Livré |
+| E3 | Chaque requête de référence s'exécute et renvoie un résultat non vide | Must | Livré |
+| E4 | Exactitude d'exécution (comparaison des résultats, pas du texte) | Must | Livré |
+| E5 | Exact match après normalisation (casse hors littéraux, espaces, `;` final) | Must | Livré |
+| E6 | Taux de SQL valide (garde-fous + compilation sur le schéma) | Must | Livré |
+| E7 | Garde-fous : une seule instruction, SELECT/WITH uniquement, mots-clés et fonctions interdits, compilation, autorisateur lecture seule, base en `mode=ro`, délai maximal | Must | Livré |
+| E8 | Harnais exécutable sur CPU, en ligne de commande, sur un fichier de prédictions | Must | Livré |
+| E9 | Comparaison modèle de base vs modèle adapté (tableau global et par gabarit) | Must | Livré (outil) · résultats à mesurer |
+| E10 | Entraînement QLoRA documenté et exécutable sur GPU grand public (T4) | Must | Livré (notebook) · non exécuté à ce jour |
+| E11 | Tests automatisés en intégration continue | Must | Livré |
+| E12 | Catégorisation des erreurs (vide, refusée, syntaxe/schéma, exécution, résultat différent) | Should | Livré |
+| E13 | Model card : données, entraînement, métriques mesurées, limites, usages déconseillés | Should | Prévu (après mesure) |
+| E14 | API d'inférence FastAPI : question → SQL validé → résultat plafonné | Should | Prévu |
+| E15 | Script de génération des prédictions hors notebook (modèle de base / adaptateur) | Should | Prévu |
+| E16 | Jeu de test « difficile » : questions hors gabarits, rédigées à la main | Could | Prévu |
+| E17 | Intervalles de confiance (bootstrap) sur les métriques | Could | Prévu |
+| E18 | Publication de l'adaptateur LoRA sur un hub de modèles | Could | Prévu |
+| E19 | Support d'autres moteurs SQL (PostgreSQL) | Won't (cette version) | — |
+| E20 | Écriture en base | Won't | — |
+
+## 6. Critères d'acceptation
+
+| Exigence | Critère vérifiable |
+|---|---|
+| E1, E2, E3 | `python scripts/preparer_donnees.py` réussit ; `pytest` vérifie le déterminisme et l'absence des formulations de test dans le train |
+| E4 – E6 | Sur les requêtes de référence, les trois métriques valent 100 % (`python scripts/evaluer.py --reference`) ; une requête reformulée mais équivalente est juste en exécution et fausse en exact match |
+| E7 | Les tests refusent : écritures, DDL, PRAGMA, ATTACH, instructions multiples, fonctions à effet de bord ; acceptent les mots interdits placés dans un littéral ou un commentaire ; interrompent une requête récursive infinie |
+| E8 | Le harnais tourne sans GPU ni dépendance hors bibliothèque standard Python (pytest pour les tests) |
+| E9 | `python scripts/comparer.py base=… qlora=…` produit un tableau Markdown global et par gabarit |
+| E10 | Le notebook enregistre `resultats/resultats.json` et un rapport par modèle ; aucun chiffre n'est reporté dans le README avant cette exécution |
+| E11 | Le workflow GitHub Actions exécute la préparation des données et `pytest` à chaque push |
+| E13 | La model card ne contient que des valeurs issues de `resultats/` |
+| E14 | Une requête d'écriture soumise à l'API est refusée avec un code d'erreur explicite ; le nombre de lignes renvoyées est plafonné |
+
+## 7. Métriques
+
+Toutes sont calculées sur le jeu de test (formulations jamais vues), pour le modèle de base et pour le modèle adapté, avec les mêmes paramètres de génération.
+
+| Métrique | Définition | Valeur base | Valeur QLoRA |
+|---|---|---|---|
+| Exactitude d'exécution (métrique principale) | % de questions dont la requête prédite renvoie les mêmes lignes que la référence (ordre pris en compte seulement si la référence contient ORDER BY ; flottants arrondis à 2 décimales) | à mesurer | à mesurer |
+| Exact match | % de requêtes textuellement identiques à la référence après normalisation | à mesurer | à mesurer |
+| SQL valide | % de requêtes qui passent les garde-fous et compilent sur le schéma | à mesurer | à mesurer |
+| Requêtes en erreur | Nombre de requêtes vides, refusées, invalides ou en échec d'exécution | à mesurer | à mesurer |
+| Exactitude par gabarit | Exactitude d'exécution ventilée par type de question | à mesurer | à mesurer |
+| Latence | Secondes par question en génération (GPU indiqué) | à mesurer | à mesurer |
+
+Contrôle d'intégrité du harnais (pas un résultat de modèle) : les requêtes de référence obtiennent 100 % sur les trois métriques, ce qui est vérifié par les tests.
+
+## 8. Roadmap
+
+| Jalon | Contenu | Statut |
+|---|---|---|
+| J0 — Socle | Base fictive, jeu de données par gabarits, exactitude d'exécution, notebook QLoRA, CI | Livré |
+| J1 — Évaluation rigoureuse et garde-fous | Module `garde_fous`, exact match, taux de SQL valide, catégories d'erreurs, comparaison, CLI, tests | Livré |
+| J2 — Mesure | Exécution du notebook sur GPU, publication des rapports dans `resultats/`, mise à jour du README | Prévu |
+| J3 — Model card | `MODEL_CARD.md` fondée uniquement sur les résultats mesurés | Prévu |
+| J4 — Inférence | Script de prédiction hors notebook, API FastAPI derrière les garde-fous, tests de l'API | Prévu |
+| J5 — Robustesse | Jeu de test manuel hors gabarits, intervalles de confiance, analyse d'erreurs | Prévu |
+
+## 9. Risques produit
+
+| Risque | Effet | Atténuation |
+|---|---|---|
+| Jeu de test trop proche du train (mêmes gabarits) | Scores optimistes | Formulations de test réservées ; jeu manuel hors gabarits prévu (J5) |
+| Métrique unique trompeuse | Conclusions fausses | Trois métriques complémentaires et ventilation par gabarit |
+| Requête générée dangereuse | Altération ou fuite de données | Garde-fous en couches, base en lecture seule, plafonds |
+| Chiffres annoncés sans mesure | Perte de crédibilité | Règle « à mesurer » ; résultats uniquement issus de `resultats/` |
