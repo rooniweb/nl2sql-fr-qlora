@@ -10,6 +10,40 @@ Un petit modèle open source (**Qwen2.5-Coder-1.5B-Instruct**) affiné en **QLoR
 
 En entreprise, une assistante NL-to-SQL doit connaître le modèle de données et ses pièges métier : ici, *une facture appartient à un compte, pas directement à un client*. Le prompting d'un grand modèle généraliste coûte cher à chaque requête et envoie le schéma à un fournisseur externe. Un petit modèle affiné sur les questions du métier peut tourner en local, à coût fixe.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph DATA["Données fictives générées par le code"]
+        direction TB
+        SCH["schema.py<br/>SQLite : clients, comptes,<br/>factures, paiements, boutiques"]
+        JEU["jeu.py<br/>28 gabarits × 4 formulations<br/>1 272 exemples d'entraînement · 138 de test"]
+    end
+
+    subgraph TRAIN["Réglage fin — notebook Colab / Kaggle"]
+        direction TB
+        BASE["Qwen2.5-Coder-1.5B-Instruct<br/>chargé en 4 bits NF4"]
+        LORA["Adaptateurs LoRA r = 16<br/>PEFT + TRL SFT · perte sur le SQL seul"]
+        BASE --> LORA
+    end
+
+    subgraph EVAL["Évaluation — exécutable sur CPU"]
+        direction TB
+        GF["garde_fous.py<br/>une seule lecture SELECT / WITH<br/>autorisateur lecture seule · délai · plafond de lignes"]
+        EX["Exécution sur la base<br/>ouverte en mode ro"]
+        MET["Métriques<br/>exactitude d'exécution · exact match<br/>taux de SQL valide · erreurs par gabarit"]
+        GF --> EX --> MET
+    end
+
+    JEU -->|"train"| TRAIN
+    JEU -->|"test : formulations jamais vues"| PRED["Prédictions SQL<br/>modèle de base et modèle affiné"]
+    TRAIN --> PRED
+    PRED --> GF
+    SCH --> EX
+    MET --> CMP["comparer.py<br/>base vs QLoRA, global et par gabarit"]
+    CMP -.->|"prévu"| API["API d'inférence FastAPI<br/>derrière les garde-fous"]
+```
+
 ## Démarche
 
 | Étape | Ce qui est fait | Fichier |
