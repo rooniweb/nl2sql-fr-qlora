@@ -9,32 +9,11 @@
 
 ## 1. Vue d'ensemble
 
-```mermaid
-flowchart LR
-    subgraph Donnees["Données (CPU, livré)"]
-        S["schema.py<br/>base SQLite fictive<br/>graine fixe"] --> DB[(telecom_fictif.db)]
-        G["jeu.py<br/>28 gabarits × 4 formulations"] --> TR[train.jsonl]
-        G --> TE["test.jsonl<br/>formulations réservées"]
-        DB -. contrôle des références .-> G
-    end
-    subgraph Entrainement["Entraînement (GPU, livré, non exécuté)"]
-        TR --> P["prompts.py<br/>système + schéma + question"]
-        P --> Q["QLoRA<br/>base 4 bits nf4 + LoRA r=16<br/>PEFT + TRL SFT"]
-        Q --> A[[Adaptateur LoRA]]
-    end
-    subgraph Evaluation["Évaluation (CPU, livré)"]
-        TE --> GEN["Génération gloutonne<br/>base / base + LoRA"]
-        A --> GEN
-        GEN --> PR[predictions_*.jsonl]
-        PR --> GF{garde_fous.py}
-        GF --> EV["evaluation.py<br/>exécution · exact match · SQL valide"]
-        DB --> EV
-        EV --> R[rapport_*.json] --> C["comparer.py<br/>tableau base vs QLoRA"]
-    end
-    subgraph Inference["Inférence (prévu)"]
-        U([Question FR]) --> API[API FastAPI] --> M[Modèle + LoRA] --> GF2{garde_fous.py} --> DBRO[(Base en lecture seule)]
-    end
-```
+![Architecture de NL2SQL-FR](schema-architecture.svg)
+
+<sub>Même schéma que le README ; source modifiable : ouvrir <code>docs/schema-architecture.excalidraw</code> sur <a href="https://excalidraw.com">excalidraw.com</a>.</sub>
+
+Flux : `schema.py` génère la base fictive (graine fixe) et `jeu.py` le jeu train / test, chaque requête de référence étant exécutée à la préparation ; `prompts.py` assemble système + schéma + question ; le notebook génère de façon gloutonne les prédictions du modèle de base, entraîne l'adaptateur LoRA, puis génère celles du modèle adapté (`predictions_*.jsonl`) ; chaque requête passe par `garde_fous.py` avant que `evaluation.py` produise `rapport_*.json`, comparés par `comparer.py`. L'API d'inférence (prévue) réutilisera les mêmes garde-fous sur une base en lecture seule.
 
 | Module | Rôle | Statut |
 |---|---|---|
