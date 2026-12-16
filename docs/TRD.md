@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut du document | Version 1 — décembre 2026 |
+| Statut du document | Version 1.1 — décembre 2026 (intervalles de confiance livrés) |
 | Documents liés | [PRD](PRD.md) · [README](../README.md) |
 
 > **Livré** = présent dans le dépôt et testé ; **Prévu** = non réalisé. Aucune valeur de métrique n'est donnée ici : les résultats ne proviendront que de `resultats/` après exécution.
@@ -42,10 +42,10 @@ flowchart LR
 | `nl2sql/jeu.py` | Gabarits question → SQL, génération train / test, E/S JSONL | Livré |
 | `nl2sql/prompts.py` | Message système, format SFT prompt/completion, extraction du SQL d'une réponse | Livré |
 | `nl2sql/garde_fous.py` | Validation et exécution sécurisée des requêtes | Livré (J1) |
-| `nl2sql/evaluation.py` | Métriques, rapport, tableau de comparaison | Livré (J1) |
+| `nl2sql/evaluation.py` | Métriques, intervalles de confiance bootstrap, écart apparié, rapport, tableau de comparaison | Livré (J1 ; intervalles J5) |
 | `scripts/preparer_donnees.py` | Base + jeux de données + contrôle des références | Livré |
-| `scripts/evaluer.py` | Évaluation d'un fichier de prédictions (ou `--reference`) | Livré (J1) |
-| `scripts/comparer.py` | Tableau Markdown entre plusieurs rapports | Livré (J1) |
+| `scripts/evaluer.py` | Évaluation d'un fichier de prédictions (ou `--reference`), nombre de tirages bootstrap réglable (`--bootstrap`) | Livré (J1) |
+| `scripts/comparer.py` | Tableau Markdown entre plusieurs rapports, avec écart d'exactitude apparié par rapport au premier | Livré (J1 ; écart J5) |
 | `notebooks/finetune_qlora.ipynb` | Évaluation du modèle de base, entraînement QLoRA, évaluation de l'adaptateur | Livré, non exécuté |
 | `scripts/predire.py`, `api/` | Prédiction hors notebook, API FastAPI | Prévu (J4) |
 
@@ -112,7 +112,8 @@ Compatibilité : le notebook filtre les arguments de `SFTConfig` selon la versio
    - **SQL valide** : requête non vide, acceptée par les garde-fous et compilée par SQLite ;
    - **catégories** : `juste`, `resultat_different`, `vide`, `refusee`, `syntaxe`, `execution` ;
    - ventilation par gabarit.
-5. Comparer les rapports (`scripts/comparer.py`).
+5. Intervalles de confiance à 95 % (`intervalle_bootstrap`) : bootstrap percentile, 1 000 tirages avec remise des questions de test (réglable), graine 0, bornes aux rangs 2,5 % et 97,5 % des moyennes rééchantillonnées ; enregistrés dans la clé `ic95` du rapport pour l'exactitude, l'exact match et le taux de SQL valide.
+6. Comparer les rapports (`scripts/comparer.py`). Le premier rapport sert de référence ; si les deux rapports contiennent le détail des mêmes questions, `ecart_apparie` calcule l'écart d'exactitude question par question (−1, 0 ou +1) et son intervalle de confiance en rééchantillonnant les questions : la difficulté propre à chaque question, commune aux deux modèles, s'annule, ce qui rend généralement l'intervalle de l'écart plus étroit que la comparaison de deux intervalles indépendants. Le notebook enregistre cet écart dans `resultats.json` (clé `ecart_exactitude`).
 
 Auto-contrôle : `python scripts/evaluer.py --reference` doit donner 100 % sur les trois métriques ; c'est un test du harnais, pas un résultat de modèle.
 
@@ -120,7 +121,9 @@ Limites connues du protocole :
 
 - l'exactitude d'exécution peut accepter une requête fausse qui renvoie par hasard le bon résultat sur cette base (atténuation prévue : plusieurs bases générées avec des graines différentes) ;
 - les colonnes sont comparées par position, pas par nom ;
-- le test partage les gabarits du train : il mesure la généralisation aux **formulations**, pas aux **nouveaux types de questions** (jeu manuel prévu en J5).
+- le test partage les gabarits du train : il mesure la généralisation aux **formulations**, pas aux **nouveaux types de questions** (jeu manuel prévu en J5) ;
+- les intervalles de confiance ne traduisent que la variabilité due à l'échantillon de questions, pas celle de l'entraînement (graine, versions des bibliothèques) ;
+- le bootstrap traite les questions comme indépendantes, alors que les questions d'un même gabarit (8 au plus) sont corrélées : les intervalles sont probablement un peu trop étroits ; un bootstrap par gabarit serait plus prudent.
 
 ## 5. Sécurité des requêtes
 
@@ -145,7 +148,7 @@ Pour l'API prévue (J4) : mêmes garde-fous, plafond de lignes obligatoire, jour
 | Élément | Mécanisme |
 |---|---|
 | Données | Graines fixes (base : 42, jeu : 7) ; fichiers JSONL versionnés ; la base est régénérée, pas versionnée |
-| Évaluation | Bibliothèque standard Python uniquement ; exécutable sur CPU ; CI GitHub Actions (Python 3.12) |
+| Évaluation | Bibliothèque standard Python uniquement ; exécutable sur CPU ; bootstrap à graine fixe (mêmes rapports = mêmes intervalles) ; CI GitHub Actions (Python 3.12) |
 | Entraînement | Notebook unique, graine 42, versions minimales des bibliothèques indiquées ; GPU utilisé enregistré dans `resultats.json` |
 | Résultats | `resultats/resultats.json`, `rapport_{base,qlora}.json`, `predictions_{base,qlora}.jsonl` : recalculables sur CPU à partir des prédictions |
 

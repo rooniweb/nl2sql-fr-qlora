@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from nl2sql import jeu, schema
-from nl2sql.evaluation import comparer, evaluer, exact_match
+from nl2sql.evaluation import comparer, ecart_apparie, evaluer, exact_match, intervalle_bootstrap
 
 RACINE = Path(__file__).resolve().parents[1]
 
@@ -25,6 +25,59 @@ def test_metriques_reference(base, test_set):
     r = evaluer(base, test_set, {e["id"]: e["sql"] for e in test_set})
     assert (r["exactitude"], r["exact_match"], r["sql_valide"], r["erreurs_sql"]) == (100.0, 100.0, 100.0, 0)
     assert r["categories"] == {"juste": len(test_set)}
+    assert r["ic95"] == {"exactitude": [100.0, 100.0], "exact_match": [100.0, 100.0], "sql_valide": [100.0, 100.0]}
+
+
+def test_intervalle_bootstrap_reproductible_et_encadrant():
+    valeurs = [True] * 30 + [False] * 10                  # taux observé : 75 %
+    bas, haut = intervalle_bootstrap(valeurs)
+    assert intervalle_bootstrap(valeurs) == [bas, haut]    # graine fixe
+    assert 60.0 <= bas < 75.0 < haut <= 90.0
+    bas1, haut1 = intervalle_bootstrap(valeurs, graine=1)  # une autre graine encadre toujours le taux observé
+    assert 60.0 <= bas1 < 75.0 < haut1 <= 90.0
+
+
+def test_intervalle_bootstrap_se_resserre_avec_plus_de_questions():
+    petit = intervalle_bootstrap([True] * 30 + [False] * 10)
+    grand = intervalle_bootstrap([True] * 300 + [False] * 100)
+    assert grand[1] - grand[0] < petit[1] - petit[0]
+
+
+def test_intervalle_bootstrap_cas_limites():
+    assert intervalle_bootstrap([True] * 12) == [100.0, 100.0]
+    assert intervalle_bootstrap([False] * 12) == [0.0, 0.0]
+    assert intervalle_bootstrap([]) == [0.0, 0.0]
+    with pytest.raises(ValueError):
+        intervalle_bootstrap([True], n_tirages=0)
+    with pytest.raises(ValueError):
+        intervalle_bootstrap([True], niveau=1.0)
+
+
+def test_ecart_apparie_entre_deux_modeles(base, test_set):
+    ex = test_set[:40]
+    moitie = evaluer(base, ex, {e["id"]: e["sql"] if i % 2 else "SELECT 1" for i, e in enumerate(ex)})
+    parfait = evaluer(base, ex, {e["id"]: e["sql"] for e in ex})
+    gain = ecart_apparie(moitie, parfait)
+    assert gain["ecart"] == 50.0
+    assert 0.0 < gain["ic95"][0] < 50.0 < gain["ic95"][1] <= 100.0      # gain significativement positif
+    assert ecart_apparie(parfait, moitie)["ecart"] == -50.0
+    assert ecart_apparie(parfait, parfait) == {"ecart": 0.0, "ic95": [0.0, 0.0]}
+    autre = evaluer(base, test_set[40:50], {})
+    assert ecart_apparie(moitie, autre) is None                       # questions différentes : pas d'écart
+    assert ecart_apparie({"n": 1}, parfait) is None                    # rapport sans détails
+
+
+def test_tableau_affiche_intervalles_et_ecart(base, test_set):
+    ex = test_set[:40]
+    moitie = evaluer(base, ex, {e["id"]: e["sql"] if i % 2 else "SELECT 1" for i, e in enumerate(ex)})
+    parfait = evaluer(base, ex, {e["id"]: e["sql"] for e in ex})
+    t = comparer({"base": moitie, "qlora": parfait})
+    lo, hi = moitie["ic95"]["exactitude"]
+    assert f"| Exactitude d'exécution (%) | 50.0 [{lo} ; {hi}] | 100.0 [100.0 ; 100.0] |" in t
+    gain = ecart_apparie(moitie, parfait)
+    assert (f"| Écart d'exactitude vs base (points) | — | +50.0 "
+            f"[{gain['ic95'][0]:+.1f} ; {gain['ic95'][1]:+.1f}] |") in t
+    assert "intervalle de confiance à 95 %" in t
 
 
 def test_exact_match_plus_strict_que_l_execution(base, test_set):
@@ -81,9 +134,11 @@ def test_cli_evaluer_et_comparer(tmp_path):
     rapport = tmp_path / "rapport.json"
     sortie = subprocess.run([sys.executable, str(RACINE / "scripts" / "evaluer.py"), str(preds), "--sortie", str(rapport)],
                             check=True, capture_output=True, text=True).stdout
-    assert "Exactitude d'exécution" in sortie and "Exact match" in sortie
+    assert "Exactitude d'exécution" in sortie and "Exact match" in sortie and "IC 95 %" in sortie
     r = json.loads(rapport.read_text(encoding="utf-8"))
     assert r["justes"] == len(test) // 2
+    assert r["ic95"]["exactitude"][0] < r["exactitude"] < r["ic95"]["exactitude"][1]
     tableau = subprocess.run([sys.executable, str(RACINE / "scripts" / "comparer.py"), f"a={rapport}", f"b={rapport}"],
                              check=True, capture_output=True, text=True).stdout
     assert tableau.startswith("| Métrique | a | b |")
+    assert "| Écart d'exactitude vs a (points) | — | +0.0 [+0.0 ; +0.0] |" in tableau
