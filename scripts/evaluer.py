@@ -24,6 +24,7 @@ def main() -> None:
     p.add_argument("--test", default=str(RACINE / "data" / "test.jsonl"))
     p.add_argument("--delai", type=float, default=5.0, help="délai maximal par requête, en secondes")
     p.add_argument("--sortie", default=None, help="fichier JSON du rapport")
+    p.add_argument("--bootstrap", type=int, default=1000, help="tirages bootstrap des intervalles de confiance à 95 %%")
     a = p.parse_args()
     if not Path(a.base).exists():
         raise SystemExit(f"Base absente : {a.base}. Lancer d'abord : python scripts/preparer_donnees.py")
@@ -34,10 +35,13 @@ def main() -> None:
         preds = {l["id"]: l.get("sql", "") for l in jeu.lire_jsonl(a.predictions)}
     else:
         p.error("indiquer un fichier de prédictions ou --reference")
-    r = evaluer(Path(a.base), test, preds, delai_s=a.delai)
-    print(f"Exactitude d'exécution : {r['exactitude']} % ({r['justes']}/{r['n']})")
-    print(f"Exact match            : {r['exact_match']} %")
-    print(f"SQL valide             : {r['sql_valide']} %")
+    r = evaluer(Path(a.base), test, preds, delai_s=a.delai, n_bootstrap=a.bootstrap)
+    ig = r["ic95_gabarit"]
+    ic = {cle: f"IC 95 % [{bas} ; {haut}] · par gabarit [{ig[cle][0]} ; {ig[cle][1]}]"
+          for cle, (bas, haut) in r["ic95"].items()}
+    print(f"Exactitude d'exécution : {r['exactitude']} % ({r['justes']}/{r['n']}) · {ic['exactitude']}")
+    print(f"Exact match            : {r['exact_match']} % · {ic['exact_match']}")
+    print(f"SQL valide             : {r['sql_valide']} % · {ic['sql_valide']}")
     print(f"Catégories             : {r['categories']}")
     if a.sortie:
         Path(a.sortie).parent.mkdir(parents=True, exist_ok=True)

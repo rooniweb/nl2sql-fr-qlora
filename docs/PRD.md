@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut du document | Version 1 — décembre 2026 |
+| Statut du document | Version 1.2 — décembre 2026 (intervalles de confiance par gabarit livrés) |
 | Responsable | Arona Ben Cherif DIATTA |
 | Documents liés | [TRD](TRD.md) · [README](../README.md) |
 
@@ -79,7 +79,7 @@ Les modèles généralistes se trompent aussi sur les **pièges métier** propre
 | E14 | API d'inférence FastAPI : question → SQL validé → résultat plafonné | Should | Prévu |
 | E15 | Script de génération des prédictions hors notebook (modèle de base / adaptateur) | Should | Prévu |
 | E16 | Jeu de test « difficile » : questions hors gabarits, rédigées à la main | Could | Prévu |
-| E17 | Intervalles de confiance (bootstrap) sur les métriques | Could | Prévu |
+| E17 | Intervalles de confiance à 95 % (bootstrap par question et par gabarit) sur les métriques et sur l'écart modèle de base / modèle adapté | Could | Livré |
 | E18 | Publication de l'adaptateur LoRA sur un hub de modèles | Could | Prévu |
 | E19 | Support d'autres moteurs SQL (PostgreSQL) | Won't (cette version) | — |
 | E20 | Écriture en base | Won't | — |
@@ -93,10 +93,11 @@ Les modèles généralistes se trompent aussi sur les **pièges métier** propre
 | E7 | Les tests refusent : écritures, DDL, PRAGMA, ATTACH, instructions multiples, fonctions à effet de bord ; acceptent les mots interdits placés dans un littéral ou un commentaire ; interrompent une requête récursive infinie |
 | E8 | Le harnais tourne sans GPU ni dépendance hors bibliothèque standard Python (pytest pour les tests) |
 | E9 | `python scripts/comparer.py base=… qlora=…` produit un tableau Markdown global et par gabarit |
-| E10 | Le notebook enregistre `resultats/resultats.json` et un rapport par modèle ; aucun chiffre n'est reporté dans le README avant cette exécution |
+| E10 | Le notebook enregistre `resultats/resultats.json` (avec le GPU et les versions des bibliothèques) et un rapport par modèle ; aucun chiffre n'est reporté dans le README avant cette exécution |
 | E11 | Le workflow GitHub Actions exécute la préparation des données et `pytest` à chaque push |
 | E13 | La model card ne contient que des valeurs issues de `resultats/` |
 | E14 | Une requête d'écriture soumise à l'API est refusée avec un code d'erreur explicite ; le nombre de lignes renvoyées est plafonné |
+| E17 | Chaque rapport contient `ic95` pour les trois métriques ; sur les requêtes de référence, chaque intervalle vaut [100 ; 100] ; le calcul est reproductible (graine fixe) ; `comparer.py` affiche l'écart d'exactitude apparié et son intervalle ; un écart nul donne [0 ; 0] et un gain net un intervalle strictement positif ; chaque rapport contient aussi `ic95_gabarit` (gabarits rééchantillonnés), égal au bootstrap simple quand chaque question forme son propre groupe et plus large quand les questions d'un même gabarit réussissent ou échouent ensemble ; `comparer.py` affiche aussi l'écart avec l'intervalle par gabarit (`tests/test_evaluation.py`) |
 
 ## 7. Métriques
 
@@ -110,8 +111,11 @@ Toutes sont calculées sur le jeu de test (formulations jamais vues), pour le mo
 | Requêtes en erreur | Nombre de requêtes vides, refusées, invalides ou en échec d'exécution | à mesurer | à mesurer |
 | Exactitude par gabarit | Exactitude d'exécution ventilée par type de question | à mesurer | à mesurer |
 | Latence | Secondes par question en génération (GPU indiqué) | à mesurer | à mesurer |
+| Intervalle de confiance à 95 % | Pour chaque métrique en % : bootstrap percentile sur les questions de test (1 000 tirages avec remise, graine 0, bornes à 2,5 % et 97,5 %) | à mesurer | à mesurer |
+| Intervalle de confiance à 95 % par gabarit | Même calcul, mais en tirant avec remise les 28 gabarits entiers (bootstrap par grappes) : plus prudent, car les questions d'un même gabarit sont corrélées | à mesurer | à mesurer |
+| Écart d'exactitude (QLoRA − base) | En points de %, calculé question par question, avec intervalle de confiance à 95 % par bootstrap apparié, par question et par gabarit ; un intervalle qui exclut 0 indique un gain qui dépasse le hasard de l'échantillon de questions | — | à mesurer |
 
-Contrôle d'intégrité du harnais (pas un résultat de modèle) : les requêtes de référence obtiennent 100 % sur les trois métriques, ce qui est vérifié par les tests.
+Contrôle d'intégrité du harnais (pas un résultat de modèle) : les requêtes de référence obtiennent 100 % sur les trois métriques (intervalles [100 ; 100]), ce qui est vérifié par les tests.
 
 ## 8. Roadmap
 
@@ -122,7 +126,7 @@ Contrôle d'intégrité du harnais (pas un résultat de modèle) : les requêtes
 | J2 — Mesure | Exécution du notebook sur GPU, publication des rapports dans `resultats/`, mise à jour du README | Prévu |
 | J3 — Model card | `MODEL_CARD.md` fondée uniquement sur les résultats mesurés | Prévu |
 | J4 — Inférence | Script de prédiction hors notebook, API FastAPI derrière les garde-fous, tests de l'API | Prévu |
-| J5 — Robustesse | Jeu de test manuel hors gabarits, intervalles de confiance, analyse d'erreurs | Prévu |
+| J5 — Robustesse | Intervalles de confiance (bootstrap par question et par gabarit) sur les métriques et l'écart apparié : livré · jeu de test manuel hors gabarits, analyse d'erreurs : prévu | En cours |
 
 ## 9. Risques produit
 
@@ -130,5 +134,6 @@ Contrôle d'intégrité du harnais (pas un résultat de modèle) : les requêtes
 |---|---|---|
 | Jeu de test trop proche du train (mêmes gabarits) | Scores optimistes | Formulations de test réservées ; jeu manuel hors gabarits prévu (J5) |
 | Métrique unique trompeuse | Conclusions fausses | Trois métriques complémentaires et ventilation par gabarit |
+| Écart base / QLoRA dû au hasard (138 questions de test) | Gain surestimé ou annoncé à tort | Intervalles de confiance à 95 % et écart apparié question par question ; intervalles par gabarit, plus prudents, pour les questions corrélées |
 | Requête générée dangereuse | Altération ou fuite de données | Garde-fous en couches, base en lecture seule, plafonds |
 | Chiffres annoncés sans mesure | Perte de crédibilité | Règle « à mesurer » ; résultats uniquement issus de `resultats/` |

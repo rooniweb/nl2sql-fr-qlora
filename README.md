@@ -24,15 +24,15 @@ En entreprise, une assistante NL-to-SQL doit connaître le modèle de données e
 | Labellisation | 28 gabarits de questions métier, 4 formulations chacun, requête SQL de référence ; 1 272 exemples d'entraînement, 138 de test | `nl2sql/jeu.py` |
 | Généralisation | La 4ᵉ formulation de chaque gabarit est **réservée au test** : le modèle est évalué sur des tournures jamais vues | `tests/test_projet.py` |
 | Fine-tuning | QLoRA : modèle chargé en 4 bits (nf4), adaptateurs LoRA r = 16 sur toutes les projections, 2 époques, perte calculée sur la seule requête SQL (PEFT + TRL) | `notebooks/finetune_qlora.ipynb` |
-| Évaluation | **Exactitude d'exécution** (on compare les résultats des requêtes, pas leur texte), **exact match** normalisé, **taux de SQL valide**, catégories d'erreurs, détail par gabarit ; exécutable sur CPU | `nl2sql/evaluation.py` |
+| Évaluation | **Exactitude d'exécution** (on compare les résultats des requêtes, pas leur texte), **exact match** normalisé, **taux de SQL valide**, chacun avec un **intervalle de confiance à 95 %** (bootstrap sur les questions, et par gabarit, plus prudent), catégories d'erreurs, détail par gabarit ; exécutable sur CPU | `nl2sql/evaluation.py` |
 | Garde-fous | Une seule instruction `SELECT`/`WITH`, mots-clés et fonctions interdits (hors littéraux et commentaires), compilation SQLite, autorisateur lecture seule, base en `mode=ro`, délai maximal, plafond de lignes | `nl2sql/garde_fous.py` |
-| Comparaison | Tableau Markdown modèle de base vs modèle affiné, global et par gabarit | `scripts/comparer.py` |
+| Comparaison | Tableau Markdown modèle de base vs modèle affiné, global et par gabarit, avec l'**écart d'exactitude apparié** (mêmes questions) et ses deux intervalles de confiance : on voit si le gain dépasse le hasard de l'échantillon | `scripts/comparer.py` |
 
 ## Résultats
 
-**Pas encore mesurés.** Le notebook n'a pas encore été exécuté sur GPU : aucun score de modèle n'est publié à ce jour. Il produira `resultats/resultats.json` et un rapport par modèle (exactitude d'exécution, exact match, SQL valide, erreurs, temps par question, détail par gabarit), qui seront reportés ici tels quels.
+**Pas encore mesurés.** Le notebook n'a pas encore été exécuté sur GPU : aucun score de modèle n'est publié à ce jour. Il produira `resultats/resultats.json` et un rapport par modèle (exactitude d'exécution, exact match, SQL valide avec leurs intervalles de confiance à 95 % par question et par gabarit, erreurs, temps par question, détail par gabarit), ainsi que l'écart d'exactitude apparié entre les deux modèles, qui seront reportés ici tels quels. `resultats.json` consignera aussi le GPU et les versions des bibliothèques utilisées.
 
-Seul contrôle disponible aujourd'hui : l'auto-contrôle du harnais (`python scripts/evaluer.py --reference`), qui vérifie que les requêtes de référence obtiennent 100 % sur les trois métriques. Ce n'est pas un résultat de modèle.
+Seul contrôle disponible aujourd'hui : l'auto-contrôle du harnais (`python scripts/evaluer.py --reference`), qui vérifie que les requêtes de référence obtiennent 100 % sur les trois métriques (intervalles [100 ; 100]). Ce n'est pas un résultat de modèle.
 
 ## Lancer le projet
 
@@ -53,6 +53,8 @@ python scripts/evaluer.py resultats/predictions_qlora.jsonl --sortie resultats/r
 python scripts/comparer.py base=resultats/rapport_base.json qlora=resultats/rapport_qlora.json
 ```
 
+Chaque rapport contient deux jeux d'intervalles de confiance à 95 % (bootstrap à graine fixe, 1 000 tirages par défaut, réglable avec `--bootstrap`) : `ic95` rééchantillonne les questions ; `ic95_gabarit` rééchantillonne les gabarits entiers, ce qui est plus prudent car les questions d'un même gabarit sont corrélées. Le tableau de `comparer.py` prend le premier rapport comme référence et ajoute les lignes « Écart d'exactitude vs base (points) », calculée question par question, et « Écart vs base, IC par gabarit (points) ».
+
 ## Roadmap
 
 Le cadrage produit et l'architecture technique sont décrits dans :
@@ -67,7 +69,7 @@ Le cadrage produit et l'architecture technique sont décrits dans :
 | J2 | Exécution du notebook sur GPU et publication des rapports | Prévu |
 | J3 | Model card fondée sur les résultats mesurés | Prévu |
 | J4 | Script de prédiction et API d'inférence FastAPI derrière les garde-fous | Prévu |
-| J5 | Jeu de test manuel hors gabarits, intervalles de confiance | Prévu |
+| J5 | Intervalles de confiance à 95 % (bootstrap par question et par gabarit) sur les métriques et sur l'écart base / affiné : **livré** · jeu de test manuel hors gabarits : prévu | En cours |
 
 ## Stack
 
