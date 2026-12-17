@@ -93,7 +93,7 @@ Les modèles généralistes se trompent aussi sur les **pièges métier** propre
 | E7 | Les tests refusent : écritures, DDL, PRAGMA, ATTACH, instructions multiples, fonctions à effet de bord ; acceptent les mots interdits placés dans un littéral ou un commentaire ; interrompent une requête récursive infinie |
 | E8 | Le harnais tourne sans GPU ni dépendance hors bibliothèque standard Python (pytest pour les tests) |
 | E9 | `python scripts/comparer.py base=… qlora=…` produit un tableau Markdown global et par gabarit |
-| E10 | Le notebook enregistre `resultats/resultats.json` et un rapport par modèle ; aucun chiffre n'est reporté dans le README avant cette exécution |
+| E10 | Le notebook enregistre `resultats/resultats.json` (avec le GPU et les versions des bibliothèques) et un rapport par modèle ; aucun chiffre n'est reporté dans le README avant cette exécution |
 | E11 | Le workflow GitHub Actions exécute la préparation des données et `pytest` à chaque push |
 | E13 | La model card ne contient que des valeurs issues de `resultats/` |
 | E14 | Une requête d'écriture soumise à l'API est refusée avec un code d'erreur explicite ; le nombre de lignes renvoyées est plafonné |

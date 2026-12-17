@@ -128,10 +128,10 @@ Pour l'API prévue (J4) : mêmes garde-fous, plafond de lignes obligatoire, jour
 |---|---|
 | Données | Graines fixes (base : 42, jeu : 7) ; fichiers JSONL versionnés ; la base est régénérée, pas versionnée |
 | Évaluation | Bibliothèque standard Python uniquement ; exécutable sur CPU ; bootstrap à graine fixe (mêmes rapports = mêmes intervalles) ; CI GitHub Actions (Python 3.12) |
-| Entraînement | Notebook unique, graine 42, versions minimales des bibliothèques indiquées ; GPU utilisé enregistré dans `resultats.json` |
+| Entraînement | Notebook unique, graine 42, versions minimales des bibliothèques indiquées ; GPU utilisé et versions installées (Python, torch, transformers, peft, trl, bitsandbytes, accelerate, datasets) enregistrés dans `resultats.json` (clé `versions`) |
 | Résultats | `resultats/resultats.json`, `rapport_{base,qlora}.json`, `predictions_{base,qlora}.jsonl` : recalculables sur CPU à partir des prédictions |
 
-Le non-déterminisme résiduel de l'entraînement sur GPU (noyaux CUDA, versions de bibliothèques) peut faire varier légèrement les scores d'une exécution à l'autre ; les versions effectivement installées devront être consignées avec les résultats (prévu en J2).
+Le non-déterminisme résiduel de l'entraînement sur GPU (noyaux CUDA, versions de bibliothèques) peut faire varier légèrement les scores d'une exécution à l'autre ; le notebook consigne donc les versions effectivement installées avec les résultats (clé `versions` de `resultats.json`), pour aider à expliquer un écart entre deux exécutions.
 
 ## 7. Commandes
 

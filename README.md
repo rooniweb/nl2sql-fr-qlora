@@ -30,7 +30,7 @@ En entreprise, une assistante NL-to-SQL doit connaître le modèle de données e
 
 ## Résultats
 
-**Pas encore mesurés.** Le notebook n'a pas encore été exécuté sur GPU : aucun score de modèle n'est publié à ce jour. Il produira `resultats/resultats.json` et un rapport par modèle (exactitude d'exécution, exact match, SQL valide avec leurs intervalles de confiance à 95 % par question et par gabarit, erreurs, temps par question, détail par gabarit), ainsi que l'écart d'exactitude apparié entre les deux modèles, qui seront reportés ici tels quels.
+**Pas encore mesurés.** Le notebook n'a pas encore été exécuté sur GPU : aucun score de modèle n'est publié à ce jour. Il produira `resultats/resultats.json` et un rapport par modèle (exactitude d'exécution, exact match, SQL valide avec leurs intervalles de confiance à 95 % par question et par gabarit, erreurs, temps par question, détail par gabarit), ainsi que l'écart d'exactitude apparié entre les deux modèles, qui seront reportés ici tels quels. `resultats.json` consignera aussi le GPU et les versions des bibliothèques utilisées.
 
 Seul contrôle disponible aujourd'hui : l'auto-contrôle du harnais (`python scripts/evaluer.py --reference`), qui vérifie que les requêtes de référence obtiennent 100 % sur les trois métriques (intervalles [100 ; 100]). Ce n'est pas un résultat de modèle.
 
