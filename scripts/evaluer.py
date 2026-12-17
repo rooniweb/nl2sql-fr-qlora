@@ -36,7 +36,9 @@ def main() -> None:
     else:
         p.error("indiquer un fichier de prédictions ou --reference")
     r = evaluer(Path(a.base), test, preds, delai_s=a.delai, n_bootstrap=a.bootstrap)
-    ic = {cle: f"IC 95 % [{bas} ; {haut}]" for cle, (bas, haut) in r["ic95"].items()}
+    ig = r["ic95_gabarit"]
+    ic = {cle: f"IC 95 % [{bas} ; {haut}] · par gabarit [{ig[cle][0]} ; {ig[cle][1]}]"
+          for cle, (bas, haut) in r["ic95"].items()}
     print(f"Exactitude d'exécution : {r['exactitude']} % ({r['justes']}/{r['n']}) · {ic['exactitude']}")
     print(f"Exact match            : {r['exact_match']} % · {ic['exact_match']}")
     print(f"SQL valide             : {r['sql_valide']} % · {ic['sql_valide']}")

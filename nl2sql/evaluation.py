@@ -9,8 +9,8 @@ Trois métriques complémentaires, calculées sur le même jeu de test :
 - **taux de SQL valide** : la requête passe les garde-fous et compile sur le schéma (voir `garde_fous`).
 
 Chaque métrique est accompagnée d'un intervalle de confiance à 95 % (bootstrap percentile sur les
-questions) ; la comparaison de deux modèles donne l'écart d'exactitude apparié, question par question,
-avec son propre intervalle.
+questions) et d'un second, plus prudent, qui rééchantillonne les gabarits entiers ; la comparaison de
+deux modèles donne l'écart d'exactitude apparié, question par question, avec ses deux intervalles.
 
 La base est ouverte en lecture seule ; chaque requête passe par les garde-fous et a un délai maximal.
 """
@@ -56,47 +56,77 @@ def _arrondi(x: float) -> float:
 
 
 def intervalle_bootstrap(valeurs: list, n_tirages: int = 1000, niveau: float = 0.95,
-                         graine: int = 0) -> list[float]:
+                         graine: int = 0, groupes: list | None = None) -> list[float]:
     """Intervalle de confiance percentile (bootstrap) de la moyenne de `valeurs`, en % ([bas, haut]).
 
     Les questions sont rééchantillonnées avec remise `n_tirages` fois ; la graine fixe rend le calcul
     reproductible. Sur des réussites (True / False), on obtient l'intervalle d'un taux ; sur des écarts
     appariés (-1, 0, 1), celui de la différence entre deux modèles, en points.
+
+    `groupes` (facultatif, même longueur que `valeurs`) : groupe de chaque question, en pratique son
+    gabarit. Ce sont alors les groupes entiers qui sont rééchantillonnés (bootstrap par grappes) : les
+    questions d'un même gabarit, corrélées, ne comptent plus comme des observations indépendantes, et
+    l'intervalle est plus prudent. Des groupes d'une seule question redonnent le bootstrap simple.
     """
     if n_tirages < 1 or not 0 < niveau < 1:
         raise ValueError("n_tirages doit être ≥ 1 et niveau compris strictement entre 0 et 1")
     n = len(valeurs)
+    if groupes is not None and len(groupes) != n:
+        raise ValueError("groupes doit avoir la même longueur que valeurs")
     if not n:
         return [0.0, 0.0]
     rnd = random.Random(graine)
-    moyennes = sorted(sum(rnd.choices(valeurs, k=n)) / n for _ in range(n_tirages))
+    if groupes is None:
+        moyennes = sorted(sum(rnd.choices(valeurs, k=n)) / n for _ in range(n_tirages))
+    else:
+        grappes: dict = {}                            # groupe → [somme des valeurs, nombre de questions]
+        for v, g in zip(valeurs, groupes):
+            s = grappes.setdefault(g, [0, 0])
+            s[0] += v
+            s[1] += 1
+        sommes = list(grappes.values())
+        moyennes = []
+        for _ in range(n_tirages):
+            tirage = rnd.choices(sommes, k=len(sommes))
+            moyennes.append(sum(s for s, _ in tirage) / sum(c for _, c in tirage))
+        moyennes.sort()
     queue = (1 - niveau) / 2
     bas = moyennes[min(n_tirages - 1, round(queue * n_tirages))]
     haut = moyennes[max(0, round((1 - queue) * n_tirages) - 1)]
     return [_arrondi(100 * bas), _arrondi(100 * haut)]
 
 
-def ecart_apparie(a: dict, b: dict, champ: str = "juste", n_tirages: int = 1000, graine: int = 0) -> dict | None:
+def ecart_apparie(a: dict, b: dict, champ: str = "juste", n_tirages: int = 1000, graine: int = 0,
+                  par_gabarit: bool = False) -> dict | None:
     """Écart b − a (en points de %) sur les mêmes questions, avec son intervalle de confiance à 95 %.
 
     Le bootstrap rééchantillonne les questions, pas chaque modèle séparément : la variabilité commune
-    (questions faciles ou difficiles pour les deux modèles) s'annule. Renvoie None si l'un des rapports
-    n'a pas de `details` ou s'ils ne portent pas exactement sur les mêmes questions.
+    (questions faciles ou difficiles pour les deux modèles) s'annule. Avec `par_gabarit=True`, ce sont
+    les gabarits entiers qui sont rééchantillonnés (intervalle plus prudent). Renvoie None si l'un des
+    rapports n'a pas de `details` (ou pas de gabarit par question quand `par_gabarit` est demandé) ou
+    s'ils ne portent pas exactement sur les mêmes questions.
     """
     da = {d["id"]: d[champ] for d in a.get("details", [])}
     db = {d["id"]: d[champ] for d in b.get("details", [])}
     if not da or da.keys() != db.keys():
         return None
+    groupes = None
+    if par_gabarit:
+        gabarits = {d["id"]: d.get("gabarit") for d in a.get("details", [])}
+        if None in gabarits.values():
+            return None
+        groupes = [gabarits[i] for i in da]
     ecarts = [int(db[i]) - int(da[i]) for i in da]
     return {"ecart": _arrondi(100 * sum(ecarts) / len(ecarts)),
-            "ic95": intervalle_bootstrap(ecarts, n_tirages=n_tirages, graine=graine)}
+            "ic95": intervalle_bootstrap(ecarts, n_tirages=n_tirages, graine=graine, groupes=groupes)}
 
 
 def evaluer(base: Path, exemples: list[dict], predictions: dict[str, str], delai_s: float = 5.0,
             n_bootstrap: int = 1000) -> dict:
     """`exemples` : jeu de test (id, gabarit, sql) ; `predictions` : id → SQL prédit (absent = vide).
 
-    `n_bootstrap` : nombre de tirages pour les intervalles de confiance à 95 % (clé `ic95` du rapport).
+    `n_bootstrap` : nombre de tirages pour les intervalles de confiance à 95 % (clés `ic95`, bootstrap
+    sur les questions, et `ic95_gabarit`, bootstrap par gabarit, du rapport).
     """
     con = ouvrir_lecture_seule(base)
     justes = em = valides = 0
@@ -126,6 +156,7 @@ def evaluer(base: Path, exemples: list[dict], predictions: dict[str, str], delai
     finally:
         con.close()
     n = len(exemples)
+    gabarits = [d["gabarit"] for d in details]
     return {
         "n": n,
         "justes": justes,
@@ -134,6 +165,9 @@ def evaluer(base: Path, exemples: list[dict], predictions: dict[str, str], delai
         "sql_valide": _pct(valides, n),              # %
         "ic95": {cle: intervalle_bootstrap([d[champ] for d in details], n_tirages=n_bootstrap)
                  for cle, champ in CHAMPS_DETAIL.items()},   # [bas, haut] en %, bootstrap sur les questions
+        "ic95_gabarit": {cle: intervalle_bootstrap([d[champ] for d in details], n_tirages=n_bootstrap,
+                                                   groupes=gabarits)
+                         for cle, champ in CHAMPS_DETAIL.items()},   # idem, gabarits entiers rééchantillonnés
         "erreurs_sql": sum(d["erreur"] is not None for d in details),
         "categories": dict(sorted(categories.items())),
         "par_gabarit": {g: _pct(j, t) for g, (j, t) in sorted(par_gabarit.items())},
@@ -151,7 +185,8 @@ def comparer(rapports: dict[str, dict]) -> str:
     """Tableau Markdown comparant plusieurs rapports (ex. {"base": r1, "qlora": r2}).
 
     Le premier rapport sert de référence pour l'écart d'exactitude apparié, affiché quand les rapports
-    contiennent le détail par question (ce que produisent `evaluer` et `scripts/evaluer.py`).
+    contiennent le détail par question (ce que produisent `evaluer` et `scripts/evaluer.py`) : une ligne
+    avec l'intervalle du bootstrap sur les questions, une autre avec celui du bootstrap par gabarit.
     """
     noms = list(rapports)
     lignes = ["| Métrique | " + " | ".join(noms) + " |", "|---|" + "---|" * len(noms)]
@@ -159,13 +194,18 @@ def comparer(rapports: dict[str, dict]) -> str:
                          ("sql_valide", "SQL valide (%)"), ("erreurs_sql", "Requêtes en erreur"), ("n", "Questions")]:
         lignes.append(f"| {libelle} | " + " | ".join(_valeur(rapports[n], cle) for n in noms) + " |")
     reference = noms[0] if noms else None
-    ecarts = {n: ecart_apparie(rapports[reference], rapports[n]) for n in noms[1:]}
-    if any(ecarts.values()):
-        cellules = ["—"] + [f"{e['ecart']:+.1f} [{e['ic95'][0]:+.1f} ; {e['ic95'][1]:+.1f}]" if e else "—"
-                            for e in ecarts.values()]
-        lignes.append(f"| Écart d'exactitude vs {reference} (points) | " + " | ".join(cellules) + " |")
-    if any("ic95" in r for r in rapports.values()) or any(ecarts.values()):
-        lignes += ["", "Entre crochets : intervalle de confiance à 95 % (bootstrap sur les questions, apparié pour l'écart)."]
+    avec_ecart = False
+    for par_gabarit, titre in [(False, f"Écart d'exactitude vs {reference} (points)"),
+                               (True, f"Écart vs {reference}, IC par gabarit (points)")]:
+        ecarts = {n: ecart_apparie(rapports[reference], rapports[n], par_gabarit=par_gabarit) for n in noms[1:]}
+        if any(ecarts.values()):
+            avec_ecart = True
+            cellules = ["—"] + [f"{e['ecart']:+.1f} [{e['ic95'][0]:+.1f} ; {e['ic95'][1]:+.1f}]" if e else "—"
+                                for e in ecarts.values()]
+            lignes.append(f"| {titre} | " + " | ".join(cellules) + " |")
+    if any("ic95" in r for r in rapports.values()) or avec_ecart:
+        lignes += ["", "Entre crochets : intervalle de confiance à 95 % (bootstrap sur les questions, apparié pour "
+                       "l'écart ; « IC par gabarit » : gabarits entiers rééchantillonnés, plus prudent)."]
     gabarits = sorted(set().union(*(r.get("par_gabarit", {}) for r in rapports.values())))
     if gabarits:
         lignes += ["", "| Gabarit | " + " | ".join(noms) + " |", "|---|" + "---|" * len(noms)]
