@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut du document | Version 1.2 — décembre 2026 (intervalles de confiance par gabarit livrés) |
+| Statut du document | Version 1.3 — janvier 2027 (deux jeux de test et témoin lexical) |
 | Documents liés | [PRD](PRD.md) · [README](../README.md) |
 
 > **Livré** = présent dans le dépôt et testé ; **Prévu** = non réalisé. Aucune valeur de métrique n'est donnée ici : les résultats ne proviendront que de `resultats/` après exécution.
@@ -18,6 +18,7 @@ Flux : `schema.py` génère la base fictive (graine fixe) et `jeu.py` le jeu tra
 | Module | Rôle | Statut |
 |---|---|---|
 | `nl2sql/schema.py` | DDL et génération déterministe de la base SQLite fictive | Livré |
+| `nl2sql/lexical.py`, `scripts/demo.py` | Témoin TF-IDF, audit du recouvrement SQL, démonstration sur CPU | Livré |
 | `nl2sql/jeu.py` | Gabarits question → SQL, génération train / test, E/S JSONL | Livré |
 | `nl2sql/prompts.py` | Message système, format SFT prompt/completion, extraction du SQL d'une réponse | Livré |
 | `nl2sql/garde_fous.py` | Validation et exécution sécurisée des requêtes | Livré (J1) |
@@ -38,7 +39,10 @@ SI commercial générique : `boutiques`, `clients`, `comptes`, `factures`, `paie
 
 - 28 gabarits ; chacun a 4 formulations françaises, une requête SQL de référence paramétrée et des domaines de valeurs (région, mois, offre…).
 - **Train** : formulations 1 à 3 × valeurs × préfixes de surface (« Peux-tu me dire : »…), environ 54 exemples par gabarit, dédupliqués. 1 272 exemples.
-- **Test** : formulation 4 uniquement, au plus 8 combinaisons de valeurs par gabarit. 138 exemples, tous les gabarits représentés.
+- **Test** : formulation 4 uniquement, au plus 8 combinaisons de valeurs par gabarit. 138 exemples, tous les gabarits représentés. Après normalisation, 136 SQL de référence figurent déjà dans le train.
+- **Hors gabarits** (`data/hors_gabarits.jsonl`) regroupe 12 cas fixes de recouvrement, portefeuille, calendrier et classement. Le champ `gabarit` indique ici une famille de trois cas. Aucun SQL normalisé de ce jeu ne figure dans les deux jeux générés. Le notebook produit des rapports suffixés `_hors_gabarits` et une synthèse séparée sous `hors_gabarits` dans `resultats.json`. Avec quatre familles seulement, interpréter les cas individuellement.
+
+**Témoin lexical.** La commande `python scripts/demo.py` utilise les fréquences des trigrammes de caractères sur les questions en minuscules, après normalisation de la ponctuation et des espaces. Les poids sont les occurrences multipliées par `1 + log((1 + N) / (1 + df))`, où N est la taille du train et df le nombre de questions du train contenant le trigramme. Les vecteurs sont normalisés en norme L2. Le premier maximum de similarité cosinus désigne le voisin dont on recopie le SQL. Sans trigramme commun, le système s’abstient. Les étiquettes du test servent uniquement au calcul des métriques.
 - Graine `7` ; le test `test_jeu_deterministe` garantit que la génération est stable.
 - Chaque requête de référence est exécutée à la préparation : elle doit réussir et renvoyer un résultat non vide.
 
@@ -78,11 +82,11 @@ Format des prédictions attendu par le harnais : `{"id": "...", "sql": "..."}` p
 | Divers | gradient checkpointing, graine 42, pas de sauvegarde intermédiaire |
 | Génération (évaluation) | gloutonne (`do_sample=False`), 200 nouveaux jetons max, lot de 8, padding à gauche |
 
-Compatibilité : le notebook filtre les arguments de `SFTConfig` selon la version de TRL installée.
+Le notebook contrôle la longueur des séquences du train et exige que TRL accepte `completion_only_loss` et `max_length`. Il vérifie la présence de jetons masqués et supervisés sur le premier exemple. Dans un nouveau clone, il fixe la révision du code de données et d’évaluation. Une copie existante conserve sa révision.
 
 ## 4. Protocole d'évaluation
 
-1. Générer les prédictions du modèle de base puis du modèle adapté sur `test.jsonl`, avec le même prompt et les mêmes paramètres de génération.
+1. Générer les prédictions du modèle de base puis du modèle adapté séparément sur `test.jsonl` et `hors_gabarits.jsonl`, avec le même prompt et les mêmes paramètres de génération.
 2. Extraire le SQL de chaque réponse (`extraire_sql` : bloc ```sql, texte autour, première instruction).
 3. Pour chaque exemple, exécuter la référence et la prédiction via les garde-fous, sur la base ouverte en `mode=ro`, délai de 5 s par requête.
 4. Calculer :
@@ -100,7 +104,7 @@ Limites connues du protocole :
 
 - l'exactitude d'exécution peut accepter une requête fausse qui renvoie par hasard le bon résultat sur cette base (atténuation prévue : plusieurs bases générées avec des graines différentes) ;
 - les colonnes sont comparées par position, pas par nom ;
-- le test partage les gabarits du train : il mesure la généralisation aux **formulations**, pas aux **nouveaux types de questions** (jeu manuel prévu en J5) ;
+- le test partage les gabarits du train : il mesure la généralisation aux **formulations**, pas aux **nouveaux types de questions** (les 12 cas hors gabarits explorent cette seconde capacité sur le même schéma) ;
 - les intervalles de confiance ne traduisent que la variabilité due à l'échantillon de questions, pas celle de l'entraînement (graine, versions des bibliothèques) ;
 - le bootstrap sur les questions (`ic95`) les traite comme indépendantes, alors que les questions d'un même gabarit (8 au plus) sont corrélées : ces intervalles sont probablement un peu trop étroits. Le rapport fournit donc aussi `ic95_gabarit`, plus prudent ; avec seulement 28 gabarits de tailles inégales, cet intervalle reste lui-même approximatif. Si les deux divergent nettement, c'est l'intervalle par gabarit qu'il faut retenir.
 
