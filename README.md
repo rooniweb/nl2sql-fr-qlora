@@ -2,11 +2,11 @@
 
 [**English**](docs/README.en.md) · [Démo CPU](#démo-cpu) · [Notebook Colab ↗](https://colab.research.google.com/github/rooniweb/nl2sql-fr-qlora/blob/eca9d254f6256c4546417536e4bbcd4a3436d897/notebooks/finetune_qlora.ipynb) · [Architecture](#architecture) · [Tests](https://github.com/rooniweb/nl2sql-fr-qlora/actions/workflows/tests.yml) · [Licence MIT](LICENSE)
 
-# Une requête SQL valide peut donner le mauvais montant
+# Quand le SQL donne le mauvais solde
 
 > À Dakar, quel solde reste à recouvrer sur les factures impayées après déduction des versements reçus ?
 
-La question la plus proche dans le jeu d’entraînement porte sur le **mobile**. En recopiant sa requête, on obtient **6 125 220 FCFA**. Le client demande pourtant le solde de toutes les offres, en tenant compte des paiements partiels.
+La requête associée à la question la plus proche donne **6 125 220 FCFA**. Elle s’exécute sans erreur, mais elle couvre uniquement le **mobile** et ignore les paiements partiels. Pour répondre à la question, il faut inclure toutes les offres et déduire les versements reçus.
 
 | Calcul sur la base télécom fictive | Montant |
 |---|---:|
