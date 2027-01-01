@@ -29,10 +29,20 @@ def main() -> None:
     if not Path(a.base).exists():
         raise SystemExit(f"Base absente : {a.base}. Lancer d'abord : python scripts/preparer_donnees.py")
     test = jeu.lire_jsonl(a.test)
+    if a.reference and a.predictions:
+        p.error("--reference et un fichier de prédictions sont incompatibles")
     if a.reference:
         preds = {e["id"]: e["sql"] for e in test}
     elif a.predictions:
-        preds = {l["id"]: l.get("sql", "") for l in jeu.lire_jsonl(a.predictions)}
+        attendus = {e["id"] for e in test}
+        preds = {}
+        for ligne in jeu.lire_jsonl(a.predictions):
+            identifiant = ligne["id"]
+            if identifiant not in attendus:
+                p.error(f"Identifiant hors jeu : {identifiant}. Vérifier --test.")
+            if identifiant in preds:
+                p.error(f"Prédiction en double : {identifiant}")
+            preds[identifiant] = ligne.get("sql", "")
     else:
         p.error("indiquer un fichier de prédictions ou --reference")
     r = evaluer(Path(a.base), test, preds, delai_s=a.delai, n_bootstrap=a.bootstrap)
