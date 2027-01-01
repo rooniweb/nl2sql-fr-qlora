@@ -1,76 +1,116 @@
-# NL2SQL-FR — Fine-tuning QLoRA d'un LLM open source pour le NL-to-SQL en français
+![NL2SQL-FR • Du français aux requêtes SQL • QLoRA sur Qwen2.5-Coder 1.5B • Relations entre clients, comptes, factures et paiements](docs/nl2sql.svg)
 
-[![Ouvrir dans Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/rooniweb/nl2sql-fr-qlora/blob/main/notebooks/finetune_qlora.ipynb) ![tests](https://github.com/rooniweb/nl2sql-fr-qlora/actions/workflows/tests.yml/badge.svg)
+[**English**](docs/README.en.md) · [Démo CPU](#démo-cpu) · [Notebook Colab ↗](https://colab.research.google.com/github/rooniweb/nl2sql-fr-qlora/blob/eca9d254f6256c4546417536e4bbcd4a3436d897/notebooks/finetune_qlora.ipynb) · [Architecture](#architecture) · [Tests](https://github.com/rooniweb/nl2sql-fr-qlora/actions/workflows/tests.yml) · [Licence MIT](LICENSE)
 
-Un petit modèle open source (**Qwen2.5-Coder-1.5B-Instruct**) affiné en **QLoRA** pour traduire des questions métier posées en français en requêtes SQL, sur le SI commercial d'un opérateur télécom **fictif**. L'objectif : mesurer ce que le fine-tuning apporte, par rapport au même modèle sans affinage, sur des formulations qu'il n'a jamais vues.
+# Quand le SQL donne le mauvais solde
 
-> Toutes les données sont **100 % fictives** et générées par le code du dépôt.
+> À Dakar, quel solde reste à recouvrer sur les factures impayées après déduction des versements reçus ?
 
-## Pourquoi ce projet
+La requête associée à la question la plus proche donne **6 125 220 FCFA**. Elle s’exécute sans erreur, mais elle couvre uniquement le **mobile** et ignore les paiements partiels. Pour répondre à la question, il faut inclure toutes les offres et déduire les versements reçus.
 
-En entreprise, une assistante NL-to-SQL doit connaître le modèle de données et ses pièges métier : ici, *une facture appartient à un compte, pas directement à un client*. Le prompting d'un grand modèle généraliste coûte cher à chaque requête et envoie le schéma à un fournisseur externe. Un petit modèle affiné sur les questions du métier peut tourner en local, à coût fixe.
+| Calcul sur la base télécom fictive | Montant |
+|---|---:|
+| Factures au statut impayé à Dakar | 17 811 853 FCFA |
+| Versements déjà reçus sur ces factures | − 608 362 FCFA |
+| **Solde à recouvrer** | **17 203 491 FCFA** |
+
+**Le fine-tuning QLoRA aide-t-il Qwen2.5-Coder-1.5B-Instruct à faire cette distinction ?** Pour le mesurer, le notebook compare le même modèle avant et après adaptation. Les données sont entièrement synthétiques.
+
+<details>
+<summary><strong>Voir le SQL de référence et le rôle des jointures</strong></summary>
+
+Une facture appartient à un compte. Le compte permet de retrouver la région du client. La sous-requête additionne les versements par facture pour éviter de compter plusieurs fois son montant. Le `LEFT JOIN` conserve les factures sans paiement.
+
+```sql
+SELECT SUM(f.montant - COALESCE(p.verse, 0)) AS solde
+FROM factures f
+JOIN comptes co ON co.id = f.compte_id
+JOIN clients c ON c.id = co.client_id
+LEFT JOIN (
+    SELECT facture_id, SUM(montant) AS verse
+    FROM paiements
+    GROUP BY facture_id
+) p ON p.facture_id = f.id
+WHERE c.region = 'Dakar' AND f.statut = 'Impayee';
+```
+
+[Cas hg-01 et onze autres questions métier](data/hors_gabarits.jsonl) · [Contrôle indépendant du solde](tests/test_lab.py)
+
+</details>
+
+## Démo CPU
+
+Avec Python 3.12, ces commandes sélectionnent la révision testée et lancent la démonstration sans clé API, GPU ou bibliothèque externe.
+
+```bash
+git clone https://github.com/rooniweb/nl2sql-fr-qlora.git
+cd nl2sql-fr-qlora
+git checkout --detach eca9d254f6256c4546417536e4bbcd4a3436d897
+python scripts/demo.py
+```
+
+Le script crée une base SQLite temporaire, évalue les deux jeux puis affiche le cas de Dakar. Pour examiner les décalages entre mois de facturation et mois de paiement, lancer `python scripts/demo.py --cas hg-07`. Ajouter `--sortie sorties/demo` pour conserver les prédictions et les rapports JSON.
+
+## Résultats sur CPU
+
+Le [témoin lexical](nl2sql/lexical.py) compare les questions par similarité cosinus sur des trigrammes de caractères pondérés par TF-IDF. Il recopie le SQL du voisin le plus proche, sans générer de nouvelle requête.
+
+| Jeu de test | SQL déjà vus à l’entraînement | SQL valides | Résultats corrects | Exact match |
+|---|---:|---:|---:|---:|
+| [Reformulations](data/test.jsonl) | 136/138 | 100 % | **95/138 · 68,8 %** | 68,8 % |
+| [Hors gabarits](data/hors_gabarits.jsonl) | 0/12 | 100 % | **0/12 · 0 %** | 0 % |
+
+Sur les 138 reformulations, l’intervalle à 95 % de l’exactitude par bootstrap des 28 gabarits va de **52,2 à 84,9 %**. Les 12 cas complémentaires explorent le recouvrement, le portefeuille client, le calendrier et les classements. Leur petit nombre invite à examiner chaque erreur.
+
+**Qwen de base et Qwen + QLoRA** restent à mesurer sur GPU. Les chiffres ci-dessus décrivent uniquement la recherche lexicale.
+
+## Fine-tuning et évaluation
+
+[![Ouvrir le notebook dans Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/rooniweb/nl2sql-fr-qlora/blob/eca9d254f6256c4546417536e4bbcd4a3436d897/notebooks/finetune_qlora.ipynb) **[Lire le notebook sur GitHub](notebooks/finetune_qlora.ipynb)**
+
+1. Dans une session Colab neuve, sélectionner un GPU et exécuter les cellules dans l’ordre. Le notebook mesure d’abord Qwen sur les deux jeux.
+2. L’entraînement utilise **1 272 exemples**, deux époques et des adaptateurs LoRA de rang 16. Le modèle est chargé en 4 bits NF4. La perte porte sur la réponse SQL.
+3. Le notebook réévalue le modèle adapté avec les mêmes questions et paramètres de génération. L’archive `resultats_nl2sql.zip` contient la synthèse, quatre rapports et quatre fichiers de prédictions. L’adaptateur est à récupérer séparément dans `sorties/adaptateur_lora/`.
+
+<details>
+<summary><strong>Recalculer les métriques et comparer les modèles sur CPU</strong></summary>
+
+Depuis la racine du dépôt, extraire l’archive en conservant son dossier `resultats/`. La préparation régénère la base fictive et les deux fichiers de données générés.
+
+```bash
+python -m pip install -r requirements.txt
+python scripts/preparer_donnees.py
+python -m pytest -q
+python scripts/evaluer.py --reference
+python scripts/evaluer.py --reference --test data/hors_gabarits.jsonl
+```
+
+L’option `--reference` vérifie que les requêtes de référence obtiennent 100 % face à elles-mêmes. Pour évaluer des prédictions, fournir une ligne JSON par question avec les clés `id` et `sql`.
+
+```bash
+python scripts/evaluer.py resultats/predictions_base.jsonl --sortie resultats/rapport_base.json
+python scripts/evaluer.py resultats/predictions_qlora.jsonl --sortie resultats/rapport_qlora.json
+python scripts/comparer.py base=resultats/rapport_base.json qlora=resultats/rapport_qlora.json
+python scripts/comparer.py base=resultats/rapport_base_hors_gabarits.json qlora=resultats/rapport_qlora_hors_gabarits.json
+```
+
+Pour recalculer un rapport hors gabarits, passer `--test data/hors_gabarits.jsonl` à `evaluer.py`. Le premier rapport sert de référence pour l’écart apparié. Les intervalles sont calculés par question et par groupe avec 1 000 tirages par défaut (`--bootstrap`). Ils ne couvrent pas la variabilité entre entraînements.
+
+</details>
 
 ## Architecture
 
-![Architecture de NL2SQL-FR](docs/schema-architecture.svg)
+![Génération des données, entraînement QLoRA et évaluation par exécution](docs/schema-architecture.svg)
 
-<sub>Schéma modifiable : ouvrir <code>docs/schema-architecture.excalidraw</code> sur <a href="https://excalidraw.com">excalidraw.com</a>.</sub>
+| Étape | Choix technique |
+|---|---|
+| [Base fictive](nl2sql/schema.py) et [questions](nl2sql/jeu.py) | Cinq tables SQLite, données déterministes, quatrième formulation de chaque gabarit réservée au test |
+| [Prompt](nl2sql/prompts.py) | Même schéma et mêmes règles métier pour les deux modèles |
+| [Garde-fous](nl2sql/garde_fous.py) | Une instruction de lecture, compilation SQLite, autorisateur, base en lecture seule, délai et plafond de lignes configurable |
+| [Évaluation](nl2sql/evaluation.py) | Comparaison des résultats, du SQL normalisé et du taux de SQL valide, avec détail par question |
 
-## Démarche
+Une requête incorrecte peut produire le bon résultat par hasard sur une base donnée. Les deux jeux utilisent le même schéma. La généralisation à un autre système d’information reste à évaluer.
 
-| Étape | Ce qui est fait | Fichier |
-| --- | --- | --- |
-| Données | Base SQLite fictive (clients, comptes, factures, paiements, boutiques), générée de façon déterministe | `nl2sql/schema.py` |
-| Labellisation | 28 gabarits de questions métier, 4 formulations chacun, requête SQL de référence ; 1 272 exemples d'entraînement, 138 de test | `nl2sql/jeu.py` |
-| Généralisation | La 4ᵉ formulation de chaque gabarit est **réservée au test** : le modèle est évalué sur des tournures jamais vues | `tests/test_projet.py` |
-| Fine-tuning | QLoRA : modèle chargé en 4 bits (nf4), adaptateurs LoRA r = 16 sur toutes les projections, 2 époques, perte calculée sur la seule requête SQL (PEFT + TRL) | `notebooks/finetune_qlora.ipynb` |
-| Évaluation | **Exactitude d'exécution** (on compare les résultats des requêtes, pas leur texte), **exact match** normalisé, **taux de SQL valide**, chacun avec un **intervalle de confiance à 95 %** (bootstrap sur les questions, et par gabarit, plus prudent), catégories d'erreurs, détail par gabarit ; exécutable sur CPU | `nl2sql/evaluation.py` |
-| Garde-fous | Une seule instruction `SELECT`/`WITH`, mots-clés et fonctions interdits (hors littéraux et commentaires), compilation SQLite, autorisateur lecture seule, base en `mode=ro`, délai maximal, plafond de lignes | `nl2sql/garde_fous.py` |
-| Comparaison | Tableau Markdown modèle de base vs modèle affiné, global et par gabarit, avec l'**écart d'exactitude apparié** (mêmes questions) et ses deux intervalles de confiance : on voit si le gain dépasse le hasard de l'échantillon | `scripts/comparer.py` |
+**Suite du projet** · Mesurer l’écart QLoRA sur GPU, analyser les erreurs, publier une fiche du modèle puis intégrer l’inférence à une API.
 
-## Résultats
-
-**Pas encore mesurés.** Le notebook n'a pas encore été exécuté sur GPU : aucun score de modèle n'est publié à ce jour. Il produira `resultats/resultats.json` et un rapport par modèle (exactitude d'exécution, exact match, SQL valide avec leurs intervalles de confiance à 95 % par question et par gabarit, erreurs, temps par question, détail par gabarit), ainsi que l'écart d'exactitude apparié entre les deux modèles, qui seront reportés ici tels quels. `resultats.json` consignera aussi le GPU et les versions des bibliothèques utilisées.
-
-Seul contrôle disponible aujourd'hui : l'auto-contrôle du harnais (`python scripts/evaluer.py --reference`), qui vérifie que les requêtes de référence obtiennent 100 % sur les trois métriques (intervalles [100 ; 100]). Ce n'est pas un résultat de modèle.
-
-## Lancer le projet
-
-```bash
-pip install -r requirements.txt
-python scripts/preparer_donnees.py      # base fictive + jeu train/test
-pytest -q                               # vérifie le jeu de données et l'évaluation
-```
-
-Entraînement et évaluation : ouvrir `notebooks/finetune_qlora.ipynb` dans Google Colab (GPU T4 gratuit) ou Kaggle, puis tout exécuter. Compter 30 à 45 minutes.
-
-Évaluer un fichier de prédictions (`{"id": ..., "sql": ...}` par ligne), sur CPU, puis comparer deux modèles :
-
-```bash
-python scripts/evaluer.py --reference                                   # auto-contrôle du harnais
-python scripts/evaluer.py resultats/predictions_base.jsonl  --sortie resultats/rapport_base.json
-python scripts/evaluer.py resultats/predictions_qlora.jsonl --sortie resultats/rapport_qlora.json
-python scripts/comparer.py base=resultats/rapport_base.json qlora=resultats/rapport_qlora.json
-```
-
-Chaque rapport contient deux jeux d'intervalles de confiance à 95 % (bootstrap à graine fixe, 1 000 tirages par défaut, réglable avec `--bootstrap`) : `ic95` rééchantillonne les questions ; `ic95_gabarit` rééchantillonne les gabarits entiers, ce qui est plus prudent car les questions d'un même gabarit sont corrélées. Le tableau de `comparer.py` prend le premier rapport comme référence et ajoute les lignes « Écart d'exactitude vs base (points) », calculée question par question, et « Écart vs base, IC par gabarit (points) ».
-
-## Roadmap
-
-Le cadrage produit et l'architecture technique sont décrits dans :
-
-- [`docs/PRD.md`](docs/PRD.md) — problème, utilisateurs, exigences MoSCoW, critères d'acceptation, métriques, jalons ;
-- [`docs/TRD.md`](docs/TRD.md) — architecture données → entraînement → évaluation → inférence, hyperparamètres QLoRA, protocole d'évaluation, sécurité des requêtes, reproductibilité, risques.
-
-| Jalon | Contenu | Statut |
-| --- | --- | --- |
-| J0 | Base fictive, jeu de données, exactitude d'exécution, notebook QLoRA, CI | Livré |
-| J1 | Garde-fous SQL, exact match, taux de SQL valide, comparaison, CLI, tests | Livré |
-| J2 | Exécution du notebook sur GPU et publication des rapports | Prévu |
-| J3 | Model card fondée sur les résultats mesurés | Prévu |
-| J4 | Script de prédiction et API d'inférence FastAPI derrière les garde-fous | Prévu |
-| J5 | Intervalles de confiance à 95 % (bootstrap par question et par gabarit) sur les métriques et sur l'écart base / affiné : **livré** · jeu de test manuel hors gabarits : prévu | En cours |
-
-## Stack
-
-Python · PyTorch · Hugging Face Transformers · PEFT (LoRA / QLoRA) · TRL (SFT) · bitsandbytes · SQLite · pytest · GitHub Actions
+[Objectifs et jalons](docs/PRD.md) · [Protocole technique](docs/TRD.md) · [Schéma modifiable](docs/schema-architecture.excalidraw)
